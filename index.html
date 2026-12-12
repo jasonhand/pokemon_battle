@@ -355,6 +355,19 @@
             transform: none;
         }
 
+        .decision-btn:disabled:hover {
+            transform: none;
+            box-shadow: none;
+        }
+
+        .cooperate-btn:disabled:hover {
+            background: linear-gradient(45deg, #4CAF50, #8BC34A);
+        }
+
+        .defect-btn:disabled:hover {
+            background: linear-gradient(45deg, #f44336, #ff5722);
+        }
+
         .ai-thinking {
             background: rgba(255,255,255,0.1);
             border-radius: 15px;
@@ -497,6 +510,7 @@
         }
 
         .round-result {
+            color: white;
             background: rgba(255,255,255,0.1);
             border-radius: 15px;
             padding: 15px;
@@ -648,6 +662,7 @@
                 this.gameHistory = [];
                 this.timer = 30;
                 this.timerInterval = null;
+                this.pendingTimeouts = [];
                 this.pokemonCache = new Map();
                 
                 this.initializeGame();
@@ -691,8 +706,26 @@
                 document.getElementById('roundResult').classList.add('hidden');
             }
 
+            // setTimeout wrapper that remembers the id so resetGame() can cancel it
+            schedule(fn, delay) {
+                const id = setTimeout(() => {
+                    this.pendingTimeouts = this.pendingTimeouts.filter(t => t !== id);
+                    fn();
+                }, delay);
+                this.pendingTimeouts.push(id);
+            }
+
+            clearAllTimers() {
+                clearInterval(this.timerInterval);
+                this.timerInterval = null;
+                this.pendingTimeouts.forEach(id => clearTimeout(id));
+                this.pendingTimeouts = [];
+            }
+
             startTimer() {
+                clearInterval(this.timerInterval); // never leave an old interval running
                 this.timer = 30;
+                document.getElementById('timer').textContent = this.timer;
                 this.timerInterval = setInterval(() => {
                     this.timer--;
                     document.getElementById('timer').textContent = this.timer;
@@ -818,6 +851,15 @@
                     </div>
                 `;
                 
+                // The card's HTML is replaced every round, so re-apply the staggered
+                // Ken Burns timing to the new <img> (otherwise it only applies in round 1)
+                const sprite = card.querySelector('.pokemon-sprite');
+                if (sprite) {
+                    const index = ['human', 'trusty', 'risky'].indexOf(player);
+                    sprite.style.animationDelay = `${index * 0.5}s`;
+                    sprite.style.animationDuration = `${8 + (Math.random() * 2 - 1)}s`; // 7-9 seconds
+                }
+
                 card.classList.add('revealed');
                 setTimeout(() => card.classList.remove('revealed'), 500);
             }
@@ -885,7 +927,7 @@
                 this.makeAIDecisions();
                 
                 // Process round after a short delay
-                setTimeout(() => this.processRound(), 1000);
+                this.schedule(() => this.processRound(), 1000);
             }
 
             makeAIDecisions() {
@@ -937,11 +979,13 @@
                 this.displayRoundResult(decisions, cooperators);
                 this.updateScores();
                 
+                this.updateProgressBar(true);
+
                 if (this.currentRound >= this.maxRounds) {
-                    setTimeout(() => this.endGame(), 3000);
+                    this.schedule(() => this.endGame(), 3000);
                 } else {
                     this.currentRound++;
-                    setTimeout(() => this.startRound(), 3000);
+                    this.schedule(() => this.startRound(), 3000);
                 }
             }
 
@@ -987,8 +1031,10 @@
                 });
             }
 
-            updateProgressBar() {
-                const progress = (this.currentRound / this.maxRounds) * 100;
+            // Progress counts completed rounds: 0% before round 1, 100% after round 8
+            updateProgressBar(roundFinished = false) {
+                const completed = roundFinished ? this.currentRound : this.currentRound - 1;
+                const progress = (completed / this.maxRounds) * 100;
                 document.getElementById('progressFill').style.width = `${progress}%`;
                 document.getElementById('currentRound').textContent = this.currentRound;
             }
@@ -1017,6 +1063,9 @@
             }
 
             resetGame() {
+                // Stop the countdown and any queued processRound/startRound/endGame
+                // from the previous game before starting a new one
+                this.clearAllTimers();
                 this.currentRound = 1;
                 this.players = {
                     human: { score: 0, decision: null, pokemon: null },
@@ -1042,17 +1091,8 @@
         function setupHolographicEffects() {
             const cards = document.querySelectorAll('.pokemon-card');
             
-            cards.forEach((card, index) => {
-                // Add variety to Ken Burns animations
-                const sprite = card.querySelector('.pokemon-sprite');
-                if (sprite) {
-                    // Stagger animations and add variety
-                    sprite.style.animationDelay = `${index * 0.5}s`;
-                    
-                    // Randomize animation duration slightly for variety
-                    const duration = 8 + (Math.random() * 2 - 1); // 7-9 seconds
-                    sprite.style.animationDuration = `${duration}s`;
-                }
+            cards.forEach((card) => {
+                // Ken Burns timing is now set in displayPokemonCard() each round
 
                 // Keep subtle hover effect
                 card.addEventListener('mouseenter', () => {
